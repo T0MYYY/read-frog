@@ -1973,7 +1973,7 @@ options:
           auto: "自动开启"
       aiSegmentation:
         title: AI 智能断句
-        description: 让 AI 把字幕重新切成完整句子，会增加翻译响应时间。需要较强的 LLM，弱模型可能漏句或错位。
+        description: 让 AI 把字幕重新切成完整句子，会增加翻译响应时间。需要较强的 LLM，弱模型可能漏句或错位。用自己的 API Key 把 YouTube 字幕译为简体中文时，断句和翻译一次完成，自定义提示词不生效。
       wordLookupAction:
         title: 点词查询指令
         description: 点击字幕里的单词时运行的 AI 指令。默认是词典，也可以换成你自己的指令。

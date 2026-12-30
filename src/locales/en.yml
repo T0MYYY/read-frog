@@ -2110,7 +2110,7 @@ options:
           auto: "Automatic"
       aiSegmentation:
         title: AI smart segmentation
-        description: Lets AI re-cut the subtitles into sentences. Translations take longer. Needs a strong LLM; weaker models may drop or misalign lines.
+        description: Lets AI re-cut the subtitles into sentences. Translations take longer. Needs a strong LLM; weaker models may drop or misalign lines. YouTube subtitles translated into Simplified Chinese with your own API key are cut and translated in one pass, without your custom prompt.
       wordLookupAction:
         title: Word lookup action
         description: The AI action that answers a click on a word in the subtitles. Dictionary unless you pick one of your own.

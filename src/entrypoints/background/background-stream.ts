@@ -123,6 +123,7 @@ const streamTextPayloadSchema = z.discriminatedUnion("providerKind", [
         .min(1)
         .refine((id) => !isBuiltInAiProviderId(id)),
       providerConfig: llmProviderConfigItemSchema.optional(),
+      jointSubtitles: z.enum(["json", "text"]).optional(),
       hostedFeature: z.never().optional(),
     })
     .refine(
@@ -945,6 +946,11 @@ async function consumeStructuredObjectPartStream<TOutput extends Record<string, 
   }
 }
 
+const jointOutputSchema = z.object({
+  segments: z.array(z.object({ source: z.string(), translation: z.string() })),
+  terms: z.array(z.object({ source: z.string(), target: z.string() })),
+})
+
 async function createLocalTextPartStream(
   serializablePayload: Extract<BackgroundStreamTextSerializablePayload, { providerKind: "local" }>,
   options: StreamRuntimeOptions<BackgroundTextStreamSnapshot> = {},
@@ -954,6 +960,7 @@ async function createLocalTextPartStream(
     providerId,
     providerConfig,
     instructions,
+    jointSubtitles,
     ...streamTextParams
   } = serializablePayload
   const { signal, onError } = options
@@ -964,6 +971,14 @@ async function createLocalTextPartStream(
   const result = streamText({
     ...(streamTextParams as Parameters<typeof streamText>[0]),
     ...(providerConfig ? buildLocalGenerateTextParams(providerConfig) : {}),
+    // The subtitle core owns the retry and switches to a shorter window.
+    ...(jointSubtitles && { maxRetries: 0 }),
+    ...(jointSubtitles === "json" &&
+      providerConfig?.provider === "deepseek" && { output: Output.json() }),
+    ...(jointSubtitles === "json" &&
+      providerConfig?.provider === "anthropic" && {
+        output: Output.object({ schema: jointOutputSchema }),
+      }),
     model,
     instructions: toModelInstructions(instructions, model),
     abortSignal: signal,

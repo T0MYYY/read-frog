@@ -1,3 +1,4 @@
+import type { JointPipeline } from "./joint-pipeline"
 import type { SegmentationPipeline } from "./segmentation-pipeline"
 import type { Config } from "@/types/config/config"
 import type { BatchQueueConfig } from "@/types/config/translate"
@@ -36,7 +37,7 @@ export interface TranslationCoordinatorOptions {
   getFragments: () => SubtitlesFragment[]
   getVideoElement: () => HTMLVideoElement | null
   getCurrentState: () => SubtitlesState
-  segmentationPipeline: SegmentationPipeline | null
+  segmentationPipeline: SegmentationPipeline | JointPipeline | null
   onTranslated: (fragments: SubtitlesFragment[]) => void
   onStateChange: (state: SubtitlesState, data?: Omit<StateData, "state">) => void
   /** Limits for one pass (see `getSubtitlesPassLimits`); kept current from config while running. */
@@ -130,7 +131,7 @@ export class TranslationCoordinator {
   private getFragments: () => SubtitlesFragment[]
   private getVideoElement: () => HTMLVideoElement | null
   private getCurrentState: () => SubtitlesState
-  private segmentationPipeline: SegmentationPipeline | null
+  private segmentationPipeline: SegmentationPipeline | JointPipeline | null
   private onTranslated: (fragments: SubtitlesFragment[]) => void
   private onStateChange: (state: SubtitlesState, data?: Omit<StateData, "state">) => void
   private onMachineTranslationsDropped: (() => void) | undefined
@@ -211,6 +212,9 @@ export class TranslationCoordinator {
   applyConfig(config: Config) {
     this.batchLimits = getSubtitlesPassLimits(config)
     this.machinePlaceholder = shouldUseMachinePlaceholder(config)
+    if (this.segmentationPipeline && "applyConfig" in this.segmentationPipeline) {
+      this.segmentationPipeline.applyConfig(config)
+    }
   }
 
   /**
@@ -331,7 +335,7 @@ export class TranslationCoordinator {
    * Drop bookkeeping for starts that no longer exist, or whose cue identity
    * (end+text) changed after AI re-segmentation — same start can be a recut line.
    */
-  noteFragmentListChanged() {
+  noteFragmentListChanged(committed: SubtitlesFragment[] = []) {
     if (!this.active) return
 
     const byStart = new Map(this.getFragments().map((fragment) => [fragment.start, fragment]))
@@ -342,6 +346,15 @@ export class TranslationCoordinator {
       }
     }
 
+    // Register joint results before the tick can send them for a second translation.
+    const ready = committed.filter((f) => f.translation !== undefined)
+    if (ready.length) {
+      for (const cue of ready) {
+        this.rememberIdentity(cue)
+        this.translatedStarts.add(cue.start)
+      }
+      this.onTranslated(ready)
+    }
     this.handleTranslationTick()
   }
 
@@ -364,6 +377,8 @@ export class TranslationCoordinator {
    * steps from separate seeks. Only requests wait: the badge or error follows at once.
    */
   private handleSeeking = () => {
+    if (this.segmentationPipeline && "cancelPending" in this.segmentationPipeline)
+      this.segmentationPipeline.cancelPending()
     clearTimeout(this.seekSettleTimer)
     this.seekSettleTimer = setTimeout(() => {
       this.seekSettleTimer = undefined
@@ -651,6 +666,12 @@ export class TranslationCoordinator {
   }
 
   private handleSeek = () => {
+    if (
+      this.seekSettleTimer !== undefined &&
+      this.segmentationPipeline &&
+      "cancelPending" in this.segmentationPipeline
+    )
+      return
     this.segmentationPipeline?.restart()
   }
 }

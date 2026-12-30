@@ -76,6 +76,7 @@ export type BackgroundStreamTextSerializablePayload = BaseBackgroundStreamSerial
         providerKind: "local"
         /** Model and generation settings captured with the caller's cache identity. */
         providerConfig?: LLMProviderConfig
+        jointSubtitles?: "json" | "text"
         hostedFeature?: never
       }
     | {

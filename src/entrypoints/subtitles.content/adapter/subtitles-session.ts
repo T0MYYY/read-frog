@@ -19,7 +19,8 @@ import {
 } from "@/utils/subtitles/processor/translator"
 import { getWordSeparator } from "@/utils/subtitles/utils"
 import { currentTimeMsAtom, sourceLanguageAtom, sourceTrackAtom, subtitlesStore } from "../atoms"
-import { SegmentationPipeline } from "../segmentation-pipeline"
+import { JointPipeline } from "../joint-pipeline"
+import { SegmentationPipeline, type ChunkSegmentedHandler } from "../segmentation-pipeline"
 import { TranslationCoordinator } from "../translation-coordinator"
 
 type SubtitlesSessionDeps = Pick<
@@ -42,7 +43,7 @@ export class SubtitlesSession {
   sessionSubtitles: SubtitlesFragment[] = []
   sessionProcessedFragments: SubtitlesFragment[] = []
   sessionVideoId: string | null = null
-  segmentationPipeline: SegmentationPipeline | null = null
+  segmentationPipeline: SegmentationPipeline | JointPipeline | null = null
   translationCoordinator: TranslationCoordinator | null = null
   /** What the switch said when this session cut its cues; see `videoSubtitles.aiSegmentation`. */
   aiSegmentation = false
@@ -83,6 +84,7 @@ export class SubtitlesSession {
   }
 
   processPassthroughSubtitles() {
+    if (this.config.platform === "youtube") console.info("[Subtitles] BYPASS same-language")
     this.sessionProcessedFragments = this.sourceCache.sourceProcessedSubtitles.map((fragment) => ({
       ...fragment,
       translation: fragment.text,
@@ -163,8 +165,11 @@ export class SubtitlesSession {
         .join(getWordSeparator(this.getFetcher().getSourceLanguage())),
     }
 
+    if (!useAiSegmentation && this.config.platform === "youtube") {
+      console.info("[Subtitles] BYPASS segmentation-off")
+    }
     if (useAiSegmentation) {
-      this.segmentationPipeline = new SegmentationPipeline({
+      const options = {
         baselineFragments: this.sourceCache.sourceProcessedSubtitles,
         rawFragments: this.sessionSubtitles,
         getVideoElement: () => this.getScheduler()?.getVideoElement() ?? null,
@@ -175,7 +180,7 @@ export class SubtitlesSession {
         providerRef: promptableProviderRef,
         preSegmented: this.getFetcher().isPreSegmented?.(),
         recut: this.getFetcher().isRecutByAi?.(),
-        onChunkSegmented: (chunk, nextFragments) => {
+        onChunkSegmented: ((chunk, nextFragments) => {
           if (chunk.length === 0 || !chunk[0]) return
           const chunkStart = chunk[0].start
           const chunkEnd = chunk.at(-1)!.end
@@ -183,9 +188,33 @@ export class SubtitlesSession {
           // Drop identity-changed/spanning translations; keep translations for unchanged cues
           // so preSegmented (and partial AI recuts) do not wipe work then skip re-translate.
           scheduler.reconcileTranslatedCuesAfterRecut(chunkStart, chunkEnd, nextFragments)
-          this.translationCoordinator?.noteFragmentListChanged()
-        },
-      })
+          this.translationCoordinator?.noteFragmentListChanged(nextFragments)
+        }) satisfies ChunkSegmentedHandler,
+      }
+      this.segmentationPipeline =
+        this.config.platform === "youtube" &&
+        !options.preSegmented &&
+        config?.language.targetCode === "zh-Hans" &&
+        promptableProviderRef?.kind === "local"
+          ? new JointPipeline(
+              { ...options, glossaryEnabled: config.glossary.enabled },
+              promptableProviderRef.config,
+            )
+          : new SegmentationPipeline(options)
+      if (this.config.platform === "youtube") {
+        if (this.segmentationPipeline instanceof JointPipeline) {
+          console.info("[Subtitles] START")
+        } else {
+          const reason = options.preSegmented
+            ? "pre-segmented"
+            : config?.language.targetCode !== "zh-Hans"
+              ? "target-not-zh-Hans"
+              : promptableProviderRef?.kind === "system"
+                ? "hosted-provider"
+                : "no-promptable-provider"
+          console.info(`[Subtitles] BYPASS ${reason}`)
+        }
+      }
     }
 
     this.translationCoordinator = new TranslationCoordinator({
@@ -210,6 +239,7 @@ export class SubtitlesSession {
       },
     })
     this.translationCoordinator.start(videoContext)
+    if (this.segmentationPipeline instanceof JointPipeline) return
     // The hash and the summary must share one ref — the promptable one — or
     // the cache identity and the ref that rides the message could diverge.
     const summaryContextHash = buildSubtitlesSummaryContextHash(

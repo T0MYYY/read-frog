@@ -193,7 +193,8 @@ export class SubtitlesStarter {
           }
           // Clear failed states to allow retry on resume
           this.session.translationCoordinator.clearFailed()
-          this.session.segmentationPipeline?.clearFailedStarts()
+          const pipeline = this.session.segmentationPipeline
+          if (pipeline && "clearFailedStarts" in pipeline) pipeline.clearFailedStarts()
           this.session.translationCoordinator.start()
         } else {
           this.getScheduler()?.supplementSubtitles(this.session.sessionProcessedFragments)
